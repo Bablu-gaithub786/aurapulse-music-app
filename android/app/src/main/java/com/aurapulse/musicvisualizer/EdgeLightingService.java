@@ -1,6 +1,8 @@
 package com.aurapulse.musicvisualizer;
 
+import android.Manifest;
 import android.animation.ValueAnimator;
+import android.app.KeyguardManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -10,6 +12,7 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
 import android.graphics.Canvas;
 import android.graphics.Color;
@@ -20,6 +23,7 @@ import android.graphics.PixelFormat;
 import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.SweepGradient;
+import android.media.audiofx.Visualizer;
 import android.os.Build;
 import android.os.IBinder;
 import android.os.PowerManager;
@@ -57,6 +61,16 @@ public class EdgeLightingService extends Service {
     private boolean isOverlayAttached = false;
 
     private PowerManager.WakeLock wakeLock;
+
+    // Real audio reactivity: FFT bands from the system output mix
+    // (Visualizer session 0), so the edge wave reacts to music playing
+    // in ANY app, even after AuraPulse is closed. Needs RECORD_AUDIO;
+    // without it (or if the OEM returns silence) the light falls back
+    // to the flowing gradient animation.
+    private Visualizer visualizer;
+    static final float[] audioBands = new float[24];
+    static volatile float bassLevel = 0f;
+    static volatile long lastAudioAtMs = 0L;
     private boolean isReceiverRegistered = false;
 
     private String currentPreset = "dynamic-rainbow";
@@ -123,15 +137,27 @@ public class EdgeLightingService extends Service {
                     overlayView.startAnimation();
                 }
             } else if (Intent.ACTION_SCREEN_ON.equals(action)) {
-                // Screen turned on while no AOD is showing (e.g. user pressed
-                // power with AOD disabled): show the normal overlay again.
-                // If the AOD is showing, do nothing - it stays on top as a
-                // black screen with edge lights until unlock / tap / Cancel.
-                if (!AodEdgeLightingActivity.isActive() && !aodActive) {
-                    if (overlayView != null) {
-                        overlayView.setVisibility(View.VISIBLE);
-                        overlayView.startAnimation();
-                    }
+                if (AodEdgeLightingActivity.isActive() || aodActive) {
+                    // AOD itself woke the screen; it stays on top.
+                    return;
+                }
+                // The normal overlay window cannot draw over the lock
+                // screen, so on a locked wake the RGB vanished until
+                // unlock. Show the AOD light screen over the lock
+                // screen instead; unlock (USER_PRESENT) swaps back to
+                // the overlay, tap dismisses to the lock screen.
+                boolean locked = false;
+                try {
+                    KeyguardManager km = (KeyguardManager)
+                            context.getSystemService(Context.KEYGUARD_SERVICE);
+                    locked = km != null && km.isKeyguardLocked();
+                } catch (Exception ignored) {}
+                if (locked && aodEnabled) {
+                    aodSuppressed = false;
+                    enableScreenOffAodMode();
+                } else if (overlayView != null) {
+                    overlayView.setVisibility(View.VISIBLE);
+                    overlayView.startAnimation();
                 }
             }
         }
@@ -190,6 +216,7 @@ public class EdgeLightingService extends Service {
         }
         if (intent != null && ACTION_STOP.equals(intent.getAction())) {
             // Notification "Cancel / Turn Off" pressed: stop everything now.
+            stopAudioVisualizer();
             disableScreenOffAodMode();
             removeOverlay();
             NativeBridgePlugin.setEdgeOverlayActive(this, false);
@@ -246,8 +273,75 @@ public class EdgeLightingService extends Service {
         }
 
         attachOrUpdateOverlay(preset, color, thickness, speed, mode);
+        startAudioVisualizer();
 
         return START_STICKY;
+    }
+
+    private void startAudioVisualizer() {
+        if (visualizer != null) return;
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
+                    && checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+                    != PackageManager.PERMISSION_GRANTED) {
+                return; // JS asks for the permission when applying lights
+            }
+            visualizer = new Visualizer(0); // system output mix
+            int[] range = Visualizer.getCaptureSizeRange();
+            int captureSize = Math.min(1024, range[1]);
+            visualizer.setCaptureSize(captureSize);
+            visualizer.setDataCaptureListener(new Visualizer.OnDataCaptureListener() {
+                @Override
+                public void onWaveFormDataCapture(Visualizer v, byte[] waveform, int samplingRate) {}
+
+                @Override
+                public void onFftDataCapture(Visualizer v, byte[] fft, int samplingRate) {
+                    if (fft == null || fft.length < 16) return;
+                    int bins = fft.length / 2;
+                    float bassSum = 0f;
+                    for (int band = 0; band < audioBands.length; band++) {
+                        // Log-spaced bands so bass/mids get most of the edge
+                        double frac0 = Math.pow(band / (double) audioBands.length, 1.8);
+                        double frac1 = Math.pow((band + 1) / (double) audioBands.length, 1.8);
+                        int from = Math.max(1, (int) (frac0 * bins));
+                        int to = Math.max(from + 1, (int) (frac1 * bins));
+                        float peak = 0f;
+                        for (int i = from; i < to && i < bins; i++) {
+                            float re = fft[i * 2];
+                            float im = fft[i * 2 + 1];
+                            float mag = (float) Math.hypot(re, im) / 128f;
+                            if (mag > peak) peak = mag;
+                        }
+                        float level = Math.min(1f, peak * 1.6f);
+                        float prev = audioBands[band];
+                        // Fast attack, slower release: beat punch, smooth fall
+                        audioBands[band] = level > prev
+                                ? prev + (level - prev) * 0.75f
+                                : prev + (level - prev) * 0.30f;
+                        if (band < 3) bassSum += audioBands[band];
+                    }
+                    bassLevel = bassSum / 3f;
+                    lastAudioAtMs = System.currentTimeMillis();
+                }
+            }, Visualizer.getMaxCaptureRate(), false, true);
+            visualizer.setEnabled(true);
+        } catch (Throwable t) {
+            // Some OEMs block the global mix; flowing animation remains.
+            try { if (visualizer != null) visualizer.release(); } catch (Throwable ignored) {}
+            visualizer = null;
+        }
+    }
+
+    private void stopAudioVisualizer() {
+        try {
+            if (visualizer != null) {
+                visualizer.setEnabled(false);
+                visualizer.release();
+            }
+        } catch (Throwable ignored) {}
+        visualizer = null;
+        bassLevel = 0f;
+        lastAudioAtMs = 0L;
     }
 
     private void attachOrUpdateOverlay(String preset, String color, int thickness, int speed, String mode) {
@@ -358,6 +452,7 @@ public class EdgeLightingService extends Service {
     @Override
     public void onDestroy() {
         super.onDestroy();
+        stopAudioVisualizer();
         disableScreenOffAodMode();
         NativeBridgePlugin.setEdgeOverlayActive(this, false);
         if (isReceiverRegistered) {
@@ -540,7 +635,11 @@ public class EdgeLightingService extends Service {
 
             float halfStroke = strokeW / 2f;
 
-            if (isSidesOnly) {
+            boolean audioLive = System.currentTimeMillis() - lastAudioAtMs < 600
+                    && bassLevel > 0.02f;
+            if (isSidesOnly && audioLive) {
+                drawAudioReactiveSides(canvas, width, height, density);
+            } else if (isSidesOnly) {
                 // Vivo Silk Soundwave / Left & Right Edges Only
                 drawSidesOnly(canvas, width, height, strokeW);
             } else {
@@ -595,7 +694,11 @@ public class EdgeLightingService extends Service {
 
             borderPaint.setShader(sweep);
             glowPaint.setShader(sweep);
-            glowPaint.setAlpha(140);
+            boolean audioLive = System.currentTimeMillis() - lastAudioAtMs < 600;
+            float pulse = audioLive ? 1f + bassLevel * 1.8f : 1f;
+            borderPaint.setStrokeWidth(borderPaint.getStrokeWidth() * pulse);
+            glowPaint.setStrokeWidth(glowPaint.getStrokeWidth() * pulse);
+            glowPaint.setAlpha(audioLive ? (int) (120 + bassLevel * 135) : 140);
             borderPaint.setAlpha(255);
 
             // Draw fixed rounded rectangle on screen edges (corners follow screen curvature)
@@ -635,6 +738,35 @@ public class EdgeLightingService extends Service {
             float rx = width - (strokeW / 2f);
             canvas.drawLine(rx, 0, rx, height, glowPaint);
             canvas.drawLine(rx, 0, rx, height, borderPaint);
+        }
+
+        // Segmented bars along both edges, length driven by real FFT
+        // bands - this is the preview look, now reacting to actual
+        // music from any app instead of a fake flowing gradient.
+        private void drawAudioReactiveSides(Canvas canvas, int width, int height, float density) {
+            Paint barPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            barPaint.setStyle(Paint.Style.FILL);
+            int segments = 30;
+            float segH = height / (float) segments;
+            float gap = segH * 0.32f;
+            float maxBar = 30f * density;
+            float minBar = 3f * density;
+            for (int i = 0; i < segments; i++) {
+                // Mirror bands around the centre: bass in the middle
+                int band = Math.abs(i - segments / 2) * audioBands.length / (segments / 2);
+                if (band >= audioBands.length) band = audioBands.length - 1;
+                float level = audioBands[band];
+                float barLen = minBar + level * maxBar;
+                float hue = (i / (float) segments * 300f + animationProgress * 120f) % 360f;
+                barPaint.setColor(Color.HSVToColor(
+                        new float[]{hue, 0.85f, 0.55f + level * 0.45f}));
+                float top = i * segH + gap / 2f;
+                float bottom = (i + 1) * segH - gap / 2f;
+                canvas.drawRoundRect(new RectF(0, top, barLen, bottom),
+                        gap / 2f, gap / 2f, barPaint);
+                canvas.drawRoundRect(new RectF(width - barLen, top, width, bottom),
+                        gap / 2f, gap / 2f, barPaint);
+            }
         }
     }
 }

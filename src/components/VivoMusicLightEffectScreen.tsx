@@ -3,7 +3,7 @@ import { VisualizerOptions, AudioStats } from '../types';
 import { ChevronLeft, Check, Sparkles, Play, Pause, PowerOff, Sliders, Palette, Zap, Maximize2, Volume2, Gauge, RotateCw, Lock, Crown, ShieldAlert } from 'lucide-react';
 import VivoLeftRightEdgeLights from './VivoLeftRightEdgeLights';
 import { MonetizationState } from '../utils/monetization';
-import { checkOverlayPermission, requestOverlayPermission, startSystemEdgeOverlay, stopSystemEdgeOverlay, isNativeAndroid } from '../utils/nativeBridge';
+import { checkOverlayPermission, requestOverlayPermission, requestAudioReactivePermission, startSystemEdgeOverlay, stopSystemEdgeOverlay, isNativeAndroid } from '../utils/nativeBridge';
 
 interface VivoMusicLightEffectScreenProps {
   options: VisualizerOptions;
@@ -196,6 +196,8 @@ export default function VivoMusicLightEffectScreen({
   const handleApply = async () => {
     // If running in Native Android APK and overlay permission is missing, request it!
     if (isNative && selectedPresetId !== 'none') {
+      // Let the edge wave hear the music (any app, app closed too)
+      await requestAudioReactivePermission();
       const granted = await checkOverlayPermission();
       if (!granted) {
         await requestOverlayPermission();

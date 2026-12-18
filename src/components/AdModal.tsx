@@ -17,31 +17,22 @@ export interface AdModalProps {
 
 const SAMPLE_ADS = [
   {
-    sponsor: "Vivo V40 Pro 5G",
-    tagline: "Zeiss Cinematic Portrait Camera with Aura Light",
-    cta: "Explore Now",
-    bgGradient: "from-blue-900 via-indigo-950 to-black",
-    badge: "Official Sponsor",
+    sponsor: "AuraPulse Pro",
+    tagline: "No ads, 4K export and every effect unlocked.",
+    cta: "See Pro",
+    bgGradient: "from-zinc-900 via-zinc-950 to-black",
+    badge: "Advertisement",
+    themeColor: "#f59e0b",
+    duration: 5,
+  },
+  {
+    sponsor: "AuraPulse Studio",
+    tagline: "Edge lights that react to your music, on and off screen.",
+    cta: "Try it",
+    bgGradient: "from-zinc-900 via-zinc-950 to-black",
+    badge: "Advertisement",
     themeColor: "#00f0ff",
     duration: 5,
-  },
-  {
-    sponsor: "Spotify Premium",
-    tagline: "3 Months Free Ad-Free Music & Offline Listening",
-    cta: "Claim Offer",
-    bgGradient: "from-emerald-950 via-zinc-950 to-black",
-    badge: "Music Partner",
-    themeColor: "#1db954",
-    duration: 5,
-  },
-  {
-    sponsor: "AuraPulse Pro VIP",
-    tagline: "Remove all ads, unlock all 4K exports & Vivo dynamic effects forever!",
-    cta: "Upgrade ₹99/mo",
-    bgGradient: "from-amber-950 via-zinc-950 to-black",
-    badge: "VIP Upgrade",
-    themeColor: "#f59e0b",
-    duration: 4,
   }
 ];
 
@@ -188,10 +179,10 @@ export default function AdModal({
                   <Film className="w-4 h-4 text-cyan-400 shrink-0" />
                   <div>
                     <span className="text-xs font-semibold text-zinc-200 block">
-                      Watch Video Ads ({completedCount}/{totalAdsRequired})
+                      Watch ads ({completedCount}/{totalAdsRequired})
                     </span>
                     <span className="text-[10px] text-zinc-500 font-mono">
-                      {totalAdsRequired - completedCount} more required to unlock
+                      {totalAdsRequired - completedCount} more to unlock
                     </span>
                   </div>
                 </div>
@@ -217,14 +208,14 @@ export default function AdModal({
               >
                 <Play className="w-4 h-4 fill-current" />
                 <span>
-                  {completedCount === 0 ? "Watch Short Ad (5s)" : `Watch Ad ${completedCount + 1} of ${totalAdsRequired}`}
+                  {completedCount === 0 ? "Watch ad" : `Watch ad ${completedCount + 1} of ${totalAdsRequired}`}
                 </span>
               </button>
 
               <div className="relative w-full flex items-center justify-center my-1">
                 <div className="w-full border-t border-zinc-800" />
                 <span className="absolute bg-[#0e0e13] px-2 text-[10px] uppercase font-mono text-zinc-500">
-                  OR NO ADS WITH VIP
+                  or go ad-free
                 </span>
               </div>
 
@@ -238,7 +229,7 @@ export default function AdModal({
               >
                 <div className="flex items-center space-x-2">
                   <Crown className="w-4 h-4 text-amber-400 group-hover:rotate-12 transition-transform" />
-                  <span>Get VIP Pass (No Ads)</span>
+                  <span>Go Pro — no ads</span>
                 </div>
                 <span className="px-2 py-0.5 rounded bg-amber-400 text-black font-black text-[10px]">
                   ₹99 / Month
@@ -292,7 +283,7 @@ export default function AdModal({
               </div>
 
               <div className="w-full flex items-center justify-between pt-0.5 text-[10px] text-zinc-400 font-mono">
-                <span>Auto-unlocking in {secondsRemaining}s...</span>
+                <span>Unlocking in {secondsRemaining}s</span>
                 <button
                   onClick={() => {
                     onClose();
@@ -301,7 +292,7 @@ export default function AdModal({
                   className="text-amber-400 hover:text-amber-300 font-bold flex items-center space-x-1 cursor-pointer transition-colors"
                 >
                   <Crown className="w-3 h-3 text-amber-400" />
-                  <span>VIP Skip Ads</span>
+                  <span>Skip with Pro</span>
                 </button>
               </div>
             </div>

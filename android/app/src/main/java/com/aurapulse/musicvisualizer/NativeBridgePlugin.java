@@ -46,7 +46,8 @@ import java.io.OutputStream;
 @CapacitorPlugin(
         name = "NativeBridge",
         permissions = {
-                @Permission(alias = "notifications", strings = { Manifest.permission.POST_NOTIFICATIONS })
+                @Permission(alias = "notifications", strings = { Manifest.permission.POST_NOTIFICATIONS }),
+                @Permission(alias = "audioReactive", strings = { Manifest.permission.RECORD_AUDIO })
         }
 )
 public class NativeBridgePlugin extends Plugin {
@@ -152,6 +153,35 @@ public class NativeBridgePlugin extends Plugin {
         JSObject ret = new JSObject();
         try {
             PermissionState state = getPermissionState("notifications");
+            ret.put("granted", state == PermissionState.GRANTED);
+        } catch (Exception e) {
+            ret.put("granted", false);
+        }
+        call.resolve(ret);
+    }
+
+    // RECORD_AUDIO lets the edge-light service read the system output
+    // mix (Visualizer session 0) so the wave reacts to music from any
+    // app. It does not record or store anything.
+    @PluginMethod
+    public void requestAudioReactivePermission(PluginCall call) {
+        boolean granted = ContextCompat.checkSelfPermission(
+                getContext(), Manifest.permission.RECORD_AUDIO)
+                == PackageManager.PERMISSION_GRANTED;
+        if (granted) {
+            JSObject ret = new JSObject();
+            ret.put("granted", true);
+            call.resolve(ret);
+            return;
+        }
+        requestPermissionForAlias("audioReactive", call, "audioReactivePermissionCallback");
+    }
+
+    @PermissionCallback
+    private void audioReactivePermissionCallback(PluginCall call) {
+        JSObject ret = new JSObject();
+        try {
+            PermissionState state = getPermissionState("audioReactive");
             ret.put("granted", state == PermissionState.GRANTED);
         } catch (Exception e) {
             ret.put("granted", false);

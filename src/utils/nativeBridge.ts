@@ -5,6 +5,7 @@ interface NativeBridgePluginInterface {
   requestOverlayPermission: () => Promise<{ requested?: boolean; alreadyGranted?: boolean }>;
   checkNotificationPermission: () => Promise<{ granted: boolean }>;
   requestNotificationPermission: () => Promise<{ granted: boolean }>;
+  requestAudioReactivePermission: () => Promise<{ granted: boolean }>;
   isEdgeOverlayActive: () => Promise<{ active: boolean }>;
   startSystemEdgeOverlay: (options: { preset: string; color: string; thickness: number; speed: number; mode: string; aodEnabled?: boolean }) => Promise<{ started: boolean }>;
   stopSystemEdgeOverlay: () => Promise<{ stopped: boolean }>;
@@ -72,6 +73,20 @@ export const requestNotificationPermission = async (): Promise<boolean> => {
     return !!res?.granted;
   } catch (err) {
     console.warn('Failed to request notification permission:', err);
+    return false;
+  }
+};
+
+// RECORD_AUDIO for the audio-reactive edge light (system output mix).
+// Without it the light still shows, it just cannot hear the music.
+export const requestAudioReactivePermission = async (): Promise<boolean> => {
+  const bridge = getNativeBridge();
+  if (!bridge || typeof bridge.requestAudioReactivePermission !== 'function') return false;
+  try {
+    const res = await bridge.requestAudioReactivePermission();
+    return !!res?.granted;
+  } catch (err) {
+    console.warn('Failed to request audio reactive permission:', err);
     return false;
   }
 };

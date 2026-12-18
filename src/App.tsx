@@ -1366,7 +1366,13 @@ export default function App() {
 
   // Audio seeking timeline slider controller
   const handleSeek = (e: ChangeEvent<HTMLInputElement>) => {
-    const val = parseFloat(e.target.value);
+    let val = parseFloat(e.target.value);
+    // With trim on, the playhead can never leave the trimmed part -
+    // seeking outside it was how audio outside the trim kept playing.
+    if (isTrimEnabled) {
+      const bounds = getEffectiveAudioBounds();
+      val = Math.max(bounds.start, Math.min(val, Math.max(bounds.start, bounds.end - 0.1)));
+    }
     if (audioElementRef.current && options.audioSource === 'file') {
       audioElementRef.current.currentTime = val;
       setTrackProgress(val);
@@ -1425,6 +1431,21 @@ export default function App() {
       }
     };
   }, [isPlaying, options.audioSource, isTrimEnabled, trimStart, trimEnd, trackDuration]);
+
+  // The moment a trim range is set, pull the playhead inside it.
+  // Before this, dragging the handles while paused left the playhead
+  // outside the trim, and playback continued from there.
+  useEffect(() => {
+    if (!isTrimEnabled || options.audioSource !== 'file' || !audioElementRef.current) return;
+    const bounds = getEffectiveAudioBounds();
+    const current = audioElementRef.current.currentTime;
+    if (current < bounds.start || current >= bounds.end) {
+      audioElementRef.current.currentTime = bounds.start;
+      setTrackProgress(bounds.start);
+      setCurrentTimeFormatted(formatTime(bounds.start));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isTrimEnabled, trimStart, trimEnd]);
 
   // Clean up nodes on unmount
   useEffect(() => {
@@ -2533,7 +2554,7 @@ export default function App() {
                   AURAPULSE STUDIO
                 </h1>
                 <p className="text-sm text-zinc-400 font-medium">
-                  Experience a studio-grade, dynamic music visualizer with transient-adaptive physics and live AGC vibe matching.
+                  Turn your music into a living visual. Pick a song, choose a style, export your video.
                 </p>
               </div>
 
@@ -2559,12 +2580,12 @@ export default function App() {
                 className="w-full py-4 px-6 bg-gradient-to-r from-pink-500 to-cyan-500 hover:from-pink-600 hover:to-cyan-600 rounded-2xl text-sm font-bold tracking-wider uppercase text-white shadow-[0_4px_25px_rgba(236,72,153,0.25)] hover:shadow-[0_4px_35px_rgba(236,72,153,0.45)] hover:scale-[1.02] active:scale-[0.98] transition-all duration-200"
                 id="btn-ignite-sound"
               >
-                Ignite Audio & Visuals
+                Start creating
               </button>
               
               <div className="text-[10px] text-zinc-500 font-mono flex items-center justify-center space-x-1">
                 <Activity className="w-3 h-3 text-pink-500" />
-                <span>POWERED BY HYDRAULIC CANVAS RENDERING</span>
+                <span>AuraPulse Studio</span>
               </div>
             </div>
           </motion.div>
@@ -2595,7 +2616,7 @@ export default function App() {
             <div>
               <span className="text-xs font-black tracking-wider text-zinc-100 uppercase block leading-none">AURAPULSE</span>
               <span className="text-[8px] text-pink-500 font-mono tracking-widest uppercase block mt-0.5">
-                {isPlaying ? '● RECORDING' : '○ STANDBY'}
+                {isPlaying ? 'Playing' : 'Paused'}
               </span>
             </div>
           </div>
@@ -2654,7 +2675,7 @@ export default function App() {
               id="header-export-btn"
             >
               <Sparkles className="w-3.5 h-3.5 text-cyan-400" />
-              <span className="text-[10px] font-bold tracking-wider">EXPORT</span>
+              <span className="text-[10px] font-bold tracking-wider">Export</span>
             </button>
           </div>
         </header>
@@ -2665,7 +2686,7 @@ export default function App() {
             <div className="flex items-center space-x-2 text-left">
               <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse shrink-0" />
               <span className="text-zinc-200 text-[10px] font-medium">
-                Allow <strong>Display over other apps</strong> permission for screen edge lights to glow over music apps.
+                Edge lights need the <strong>Display over other apps</strong> permission to glow over other apps.
               </span>
             </div>
             <button
@@ -2695,7 +2716,7 @@ export default function App() {
                   ? '1:1 SQUARE FRAME'
                   : options.aspectRatio === '16:9'
                     ? '16:9 WIDESCREEN FRAME'
-                    : '9:16 VERTICAL REEL FRAME'}
+                    : '9:16'}
               </span>
             </div>
           </div>
@@ -3020,7 +3041,7 @@ export default function App() {
             setAdModalConfig({
               isOpen: true,
               title: `Unlock "${preset.name}" Effect`,
-              description: `Watch ${adsCount} short sponsored ad${adsCount > 1 ? 's' : ''} to unlock this premium dynamic effect for lifetime use, or upgrade to VIP.`,
+              description: `Watch ${adsCount} short ad${adsCount > 1 ? 's' : ''} to unlock this effect, or go ad-free with Pro.`,
               totalAdsRequired: adsCount,
               rewardType: 'unlock_effect',
               directPlay: false,
@@ -3304,11 +3325,11 @@ export default function App() {
               </div>
 
               <div className="space-y-1">
-                <h2 className="font-display font-black text-base tracking-wider uppercase text-zinc-100">
-                  Video Exported! 🎬
+                <h2 className="text-lg font-semibold text-zinc-100">
+                  Video exported
                 </h2>
                 <p className="text-[11px] font-medium text-emerald-400">
-                  Full length video saved with sound to your downloads
+                  Saved to your Gallery with sound.
                 </p>
               </div>
 
@@ -3325,10 +3346,10 @@ export default function App() {
                     alert("No audio track loaded.");
                   }
                 }}
-                className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-black font-black text-xs uppercase tracking-wider shadow-lg shadow-cyan-500/20 flex items-center justify-center space-x-2 transition-all cursor-pointer transform hover:scale-[1.02] active:scale-[0.98]"
+                className="w-full py-3 px-4 rounded-xl bg-white hover:bg-zinc-200 text-black font-semibold text-sm flex items-center justify-center space-x-2 transition-all cursor-pointer active:scale-[0.98]"
               >
                 <Music className="w-4 h-4 text-black" />
-                <span>🎵 Audio Convert (MP3 Download)</span>
+                <span>Download audio (MP3)</span>
               </button>
 
               {/* ACTION 2: UPGRADE TO VIP PASS (User Requested) */}
@@ -3341,7 +3362,7 @@ export default function App() {
               >
                 <div className="flex items-center space-x-2">
                   <Crown className="w-4 h-4 text-amber-400 group-hover:rotate-12 transition-transform" />
-                  <span>Upgrade VIP (No Ads + 4K)</span>
+                  <span>Go Pro — no ads, 4K export</span>
                 </div>
                 <span className="px-2 py-0.5 rounded bg-amber-400 text-black font-black text-[10px]">
                   ₹99/mo
@@ -3351,9 +3372,9 @@ export default function App() {
               {/* ACTION 3: CLOSE BUTTON */}
               <button
                 onClick={() => setShowExportSuccessModal(false)}
-                className="w-full py-2.5 bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 font-bold text-xs tracking-wider uppercase rounded-xl transition-all"
+                className="w-full py-2.5 bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-200 font-medium text-sm rounded-xl transition-all"
               >
-                Done & Continue
+                Done
               </button>
             </motion.div>
           </motion.div>
