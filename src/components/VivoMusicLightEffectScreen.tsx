@@ -874,6 +874,25 @@ export default function VivoMusicLightEffectScreen({
             )}
           </div>
         )}
+        {isNative && !hasOverlayPermission && (
+          <div className="w-full p-3 rounded-xl bg-zinc-900/60 border border-zinc-800 text-left space-y-1.5">
+            <span className="block text-zinc-200 font-semibold text-[11px]">
+              “Access denied for this app” aaye to?
+            </span>
+            <p className="text-[10px] text-zinc-400 leading-relaxed">
+              Ye Android ki restricted setting hai. Ek baar ye karo, phir upar wala Allow kaam karega:
+            </p>
+            <ol className="text-[10px] text-zinc-300 leading-relaxed list-decimal list-inside space-y-0.5">
+              <li>Phone Settings kholo → Apps → AuraPulse Studio</li>
+              <li>Upar right corner ke ⋮ menu par tap karo</li>
+              <li>“Allow restricted settings” chuno aur confirm karo</li>
+              <li>App me wapas aakar Allow dabao aur permission ON karo</li>
+            </ol>
+            <p className="text-[10px] text-zinc-500 leading-relaxed">
+              Permission milne ke baad light screen on hone par aur dusri apps ke upar bhi dikhegi. Band sirf notification ya app se hogi.
+            </p>
+          </div>
+        )}
 
         {/* 5. APPLY BUTTON (MATCHING SCREENSHOT WITH OFFICIAL VIVO BLUE PILL STYLE) */}
         <button

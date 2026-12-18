@@ -99,7 +99,7 @@ const convertWebmToMp4OnServer = async (
   if (isDirectDeviceSave) {
     console.log(`Direct device/native save detected, transcoding video (${durationInMs}ms) to MP4 for gallery.`);
     setIsTranscoding(true);
-    setTranscodeMessage("Saving video to Gallery...");
+    setTranscodeMessage("Saving to Gallery…");
     try {
       return await saveVideoToDevice(webmBlob, filename, 'video/webm', durationInMs);
     } finally {
@@ -108,7 +108,7 @@ const convertWebmToMp4OnServer = async (
   }
 
   setIsTranscoding(true);
-  setTranscodeMessage("Optimizing video stream for WhatsApp & mobile galleries...");
+  setTranscodeMessage("Preparing your video…");
 
   try {
     const formData = new FormData();
@@ -1023,7 +1023,7 @@ export default function App() {
 
     const ctx = new (window.AudioContext || (window as any).webkitAudioContext)({ latencyHint: 'interactive' });
     const analyser = ctx.createAnalyser();
-    analyser.smoothingTimeConstant = 0.72; // Smooth waves; 0.20 made them jump frame to frame
+    analyser.smoothingTimeConstant = 0.55; // Smooth glide + beat punch; 0.20 was jerky, 0.72 killed the jump
     analyser.fftSize = 256;
 
     const globalGain = ctx.createGain();
@@ -3260,28 +3260,21 @@ export default function App() {
             className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-black/95 backdrop-blur-xl px-6 text-center"
             id="transcode-progress-overlay"
           >
-            <div className="max-w-sm w-full space-y-6">
-              <div className="relative w-20 h-20 mx-auto flex items-center justify-center">
-                {/* Rotating glow ring for processing */}
-                <div className="absolute inset-0 rounded-full border-4 border-zinc-900/50" />
-                <div className="absolute inset-0 rounded-full border-4 border-t-cyan-400 border-b-pink-500 animate-spin" />
-                <Video className="w-8 h-8 text-cyan-400 animate-pulse" />
+            <div className="max-w-xs w-full space-y-8">
+              <div className="relative w-14 h-14 mx-auto">
+                <div className="absolute inset-0 rounded-full border border-white/10" />
+                <div className="absolute inset-0 rounded-full border border-transparent border-t-white/80 animate-spin" />
               </div>
 
-              <div className="space-y-3">
-                <h2 className="font-display font-black text-sm tracking-widest uppercase text-transparent bg-clip-text bg-gradient-to-r from-cyan-400 to-pink-500">
-                  CONVERTING TO ULTRA-COMPATIBLE MP4
+              <div className="space-y-2">
+                <h2 className="text-base font-medium text-white tracking-wide">
+                  Exporting video
                 </h2>
-                <div className="bg-cyan-500/10 border border-cyan-500/20 rounded-xl p-3 text-left">
-                  <p className="text-[10px] text-zinc-300 font-medium leading-relaxed">
-                    <strong>Direct MP4 Processing:</strong> Converting video into universal <strong>MP4 format</strong> optimized for WhatsApp, Instagram Reels, and mobile phone galleries.
-                  </p>
-                </div>
-                <p className="text-[10px] text-zinc-400 font-semibold font-mono leading-relaxed px-2">
-                  {transcodeMessage}
+                <p className="text-xs text-zinc-400 leading-relaxed">
+                  {transcodeMessage || 'Preparing your video…'}
                 </p>
-                <p className="text-[9px] text-zinc-500">
-                  This takes only 5 to 10 seconds. Please keep this browser tab open...
+                <p className="text-[11px] text-zinc-600 pt-2">
+                  Please keep the app open.
                 </p>
               </div>
             </div>

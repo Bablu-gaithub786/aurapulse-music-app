@@ -267,10 +267,10 @@ export default function VisualizerCanvas({
     const fftSize = 256; // 128 frequency bins
     if (analyserNode) {
       analyserNode.fftSize = fftSize;
-      // High smoothing: 0.20 made every frame jump to the raw FFT value,
-      // which is why the waves looked jerky ("atak atak kar") in the app
-      // while the offline-rendered reel looked smooth.
-      analyserNode.smoothingTimeConstant = 0.72;
+      // 0.20 made every frame jump to the raw FFT value (jerky waves);
+      // 0.72 over-smoothed and killed the beat jump. 0.55 keeps the
+      // glide while still letting the wave punch on the beat.
+      analyserNode.smoothingTimeConstant = 0.55;
     }
 
     const dataArray = new Uint8Array(fftSize / 2);
@@ -575,7 +575,7 @@ export default function VisualizerCanvas({
         let processedVal = combinedVal * options.sensitivity * currentGainRef.current * hfBoost;
 
         // Dynamic baseline floor with subtle breathing sine-wave animation for idle/quiet tracks
-        const breathingSine = 0.15 + 0.05 * Math.sin(rotationPhase.current * 1.8 + i * 0.15);
+        const breathingSine = 0.07 + 0.03 * Math.sin(rotationPhase.current * 1.8 + i * 0.15);
         if (processedVal < breathingSine) {
           processedVal = breathingSine;
         }
@@ -586,8 +586,17 @@ export default function VisualizerCanvas({
           processedVal *= toothPattern;
         }
 
+        // Dynamic contrast: expand around the mid level so quiet parts
+        // dip lower and beats jump higher (the reel look). Without this
+        // the AGC compresses everything to one level and the wave barely
+        // moves up and down.
+        processedVal = 0.32 + (processedVal - 0.32) * 1.45;
+        // Beat pulse: a bass transient kicks the whole wave outward.
+        if (isTransient) processedVal *= 1.30;
+        if (processedVal < 0.03) processedVal = 0.03;
+
         // Clamp upper bounds to look premium without clipping canvas boundaries
-        if (processedVal > 1.15) processedVal = 1.15;
+        if (processedVal > 1.25) processedVal = 1.25;
 
         // Asymmetric easing: rise fast enough to feel the beat, fall
         // slowly so the wave glides down instead of snapping frame to
@@ -596,8 +605,8 @@ export default function VisualizerCanvas({
         const prevSmoothed = smoothedData.current[i] || 0;
         const rising = processedVal > prevSmoothed;
         const targetEase = rising
-          ? (isTransient ? 0.60 : 0.42)
-          : 0.14;
+          ? (isTransient ? 0.78 : 0.58)
+          : 0.24;
         const smoothedVal = prevSmoothed + (processedVal - prevSmoothed) * targetEase;
 
         smoothedData.current[i] = smoothedVal;
@@ -989,7 +998,7 @@ export default function VisualizerCanvas({
       // Spatial smoothing: blend each point with its neighbours so the
       // outline is a flowing curve, not 148 independent spikes jumping
       // on their own. One light pass keeps the teeth, removes the jitter.
-      if (symmetricData.length > 4) {
+      if (symmetricData.length > 4 && options.visualizationMode !== 'spikes') {
         const src = [...symmetricData];
         const n = src.length;
         for (let i = 0; i < n; i++) {
