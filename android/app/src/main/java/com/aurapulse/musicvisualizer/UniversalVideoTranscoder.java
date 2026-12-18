@@ -40,6 +40,12 @@ public class UniversalVideoTranscoder {
     private static final long FORMAT_DISCOVERY_TIMEOUT_MS = 10000;
     private static final long TRANSCODE_TIMEOUT_MS = 120000;
 
+    // Long songs (3-4 minutes) need more than the flat 2-minute budget on
+    // slower phones; scale the deadline with the expected duration.
+    private static long transcodeTimeoutMs(long targetDurationMs) {
+        return Math.max(TRANSCODE_TIMEOUT_MS, targetDurationMs * 2);
+    }
+
     public interface TranscodeCallback {
         void onSuccess(File mp4File);
         void onFailure(Exception e);
@@ -298,7 +304,7 @@ public class UniversalVideoTranscoder {
                 }
                 Log.i(TAG, "Direct video copy completed.");
             } else if (videoDecoder != null && videoEncoder != null && muxerVideoTrack >= 0) {
-                if (!transcodeVideoFrames(videoExtractor, videoDecoder, videoEncoder, muxer, muxerVideoTrack, videoPump)) {
+                if (!transcodeVideoFrames(videoExtractor, videoDecoder, videoEncoder, muxer, muxerVideoTrack, videoPump, targetDurationMs)) {
                     return false;
                 }
                 Log.i(TAG, "Transcoded video frames completed.");
@@ -306,7 +312,7 @@ public class UniversalVideoTranscoder {
 
             // Process Audio Track - only when a real AAC track exists.
             if (hasAudio && audioDecoder != null && audioEncoder != null && muxerAudioTrack >= 0) {
-                if (!transcodeAudioStream(audioExtractor, audioDecoder, audioEncoder, muxer, muxerAudioTrack, audioPump)) {
+                if (!transcodeAudioStream(audioExtractor, audioDecoder, audioEncoder, muxer, muxerAudioTrack, audioPump, targetDurationMs)) {
                     return false;
                 }
                 Log.i(TAG, "Transcoded audio to AAC completed.");
@@ -415,12 +421,12 @@ public class UniversalVideoTranscoder {
         }
     }
 
-    private static boolean transcodeVideoFrames(MediaExtractor extractor, MediaCodec decoder, MediaCodec encoder, MediaMuxer muxer, int track, PumpState state) {
+    private static boolean transcodeVideoFrames(MediaExtractor extractor, MediaCodec decoder, MediaCodec encoder, MediaMuxer muxer, int track, PumpState state, long targetDurationMs) {
         boolean extractorDone = state.extractorDone;
         boolean decoderDone = false;
         boolean encoderDone = false;
         MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
-        long deadline = System.currentTimeMillis() + TRANSCODE_TIMEOUT_MS;
+        long deadline = System.currentTimeMillis() + transcodeTimeoutMs(targetDurationMs);
 
         while (!encoderDone) {
             if (System.currentTimeMillis() > deadline) {
@@ -469,12 +475,12 @@ public class UniversalVideoTranscoder {
         return true;
     }
 
-    private static boolean transcodeAudioStream(MediaExtractor extractor, MediaCodec decoder, MediaCodec encoder, MediaMuxer muxer, int track, PumpState state) {
+    private static boolean transcodeAudioStream(MediaExtractor extractor, MediaCodec decoder, MediaCodec encoder, MediaMuxer muxer, int track, PumpState state, long targetDurationMs) {
         boolean extractorDone = state.extractorDone;
         boolean decoderDone = state.decoderDone;
         boolean encoderDone = false;
         MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
-        long deadline = System.currentTimeMillis() + TRANSCODE_TIMEOUT_MS;
+        long deadline = System.currentTimeMillis() + transcodeTimeoutMs(targetDurationMs);
 
         while (!encoderDone) {
             if (System.currentTimeMillis() > deadline) {

@@ -40,6 +40,7 @@ export default function VisualizerCanvas({
   const smoothedData = useRef<number[]>([]);
   const currentGainRef = useRef<number>(1.0);
   const currentEasingRef = useRef<number>(0.20);
+  const lastStatsSentAt = useRef<number>(0);
   const isTransientRef = useRef<boolean>(false);
   const transientCooldown = useRef<number>(0);
 
@@ -266,6 +267,10 @@ export default function VisualizerCanvas({
     const fftSize = 256; // 128 frequency bins
     if (analyserNode) {
       analyserNode.fftSize = fftSize;
+      // High smoothing: 0.20 made every frame jump to the raw FFT value,
+      // which is why the waves looked jerky ("atak atak kar") in the app
+      // while the offline-rendered reel looked smooth.
+      analyserNode.smoothingTimeConstant = 0.72;
     }
 
     const dataArray = new Uint8Array(fftSize / 2);
@@ -584,9 +589,15 @@ export default function VisualizerCanvas({
         // Clamp upper bounds to look premium without clipping canvas boundaries
         if (processedVal > 1.15) processedVal = 1.15;
 
-        // Dynamic Easing (Lerp) with instant kick snap on transients
+        // Asymmetric easing: rise fast enough to feel the beat, fall
+        // slowly so the wave glides down instead of snapping frame to
+        // frame. The old 0.85-0.92 snap on transients (and ~0.45 decay)
+        // is what made the waves stutter in the app.
         const prevSmoothed = smoothedData.current[i] || 0;
-        const targetEase = isTransient ? 0.92 : currentEasingRef.current;
+        const rising = processedVal > prevSmoothed;
+        const targetEase = rising
+          ? (isTransient ? 0.60 : 0.42)
+          : 0.14;
         const smoothedVal = prevSmoothed + (processedVal - prevSmoothed) * targetEase;
 
         smoothedData.current[i] = smoothedVal;
@@ -613,8 +624,13 @@ export default function VisualizerCanvas({
       const realMidLevel = midAcc / 10;
       const realTrebleLevel = trebAcc / 8;
 
-      // Update Parent UI statistics
-      if (onStatsChange && isPlaying) {
+      // Update Parent UI statistics - throttled to 4x/second.
+      // Calling setStats on EVERY animation frame re-rendered the whole
+      // React app 60 times a second, starving the canvas and making the
+      // waves stutter. The stats panel does not need 60fps updates.
+      const nowMs = performance.now();
+      if (onStatsChange && isPlaying && nowMs - lastStatsSentAt.current >= 250) {
+        lastStatsSentAt.current = nowMs;
         onStatsChange({
           volume: frameRms,
           rms: avgRms,
@@ -967,6 +983,19 @@ export default function VisualizerCanvas({
       } else {
         for (let i = 0; i < len; i++) {
           symmetricData.push(activeBands[i]);
+        }
+      }
+
+      // Spatial smoothing: blend each point with its neighbours so the
+      // outline is a flowing curve, not 148 independent spikes jumping
+      // on their own. One light pass keeps the teeth, removes the jitter.
+      if (symmetricData.length > 4) {
+        const src = [...symmetricData];
+        const n = src.length;
+        for (let i = 0; i < n; i++) {
+          const prev = src[(i - 1 + n) % n];
+          const next = src[(i + 1) % n];
+          symmetricData[i] = prev * 0.22 + src[i] * 0.56 + next * 0.22;
         }
       }
 

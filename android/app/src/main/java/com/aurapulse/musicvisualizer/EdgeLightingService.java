@@ -35,6 +35,7 @@ public class EdgeLightingService extends Service {
     public static final String ACTION_START = "com.aurapulse.ACTION_START_OVERLAY";
     public static final String ACTION_STOP = "com.aurapulse.ACTION_STOP_OVERLAY";
     public static final String ACTION_AOD_DISMISSED = "com.aurapulse.ACTION_AOD_DISMISSED";
+    public static final String ACTION_AOD_TIMEOUT = "com.aurapulse.ACTION_AOD_TIMEOUT";
     public static final String EXTRA_PRESET = "extra_preset";
     public static final String EXTRA_COLOR = "extra_color";
     public static final String EXTRA_THICKNESS = "extra_thickness";
@@ -68,6 +69,14 @@ public class EdgeLightingService extends Service {
     // Cancel in the notification. Default true (see onStartCommand).
     private boolean aodEnabled = true;
     private boolean aodActive = false;
+    // Once the AOD has shown for this lock cycle and ended (power button
+    // pressed while it was showing, tap, or 2-minute timeout), do NOT
+    // launch it again on the next screen-off. Without this, pressing
+    // power to turn the screen off fired ACTION_SCREEN_OFF, which
+    // relaunched the AOD and woke the screen again - the user could
+    // never actually turn the screen off while lights were on.
+    // Cleared on unlock (USER_PRESENT) and on a fresh ACTION_START.
+    private boolean aodSuppressed = false;
 
     // BroadcastReceiver: screen-off switches to AOD mode (if enabled) instead
     // of just killing the lights, and screen-on / unlock restores the overlay.
@@ -82,13 +91,25 @@ public class EdgeLightingService extends Service {
                     overlayView.stopAnimation();
                     overlayView.setVisibility(View.GONE);
                 }
-                // AOD mode: show the black AOD activity exactly once.
-                // No wake lock, no FLAG_TURN_SCREEN_ON, no re-launch loop -
-                // the activity only appears on this screen-off event.
-                if (aodEnabled) {
+                if (AodEdgeLightingActivity.isActive() || aodActive) {
+                    // The AOD was showing and the screen just turned off:
+                    // the user pressed the power button to really turn the
+                    // screen off. Respect that - dismiss the AOD and do
+                    // not relaunch it until the next unlock + lock cycle.
+                    // (Previously this relaunched the AOD, woke the screen
+                    // again, and the screen could never stay off.)
+                    aodSuppressed = true;
+                    disableScreenOffAodMode();
+                } else if (aodEnabled && !aodSuppressed) {
+                    // First screen-off of this lock cycle: show the black
+                    // AOD with edge lights exactly once.
                     enableScreenOffAodMode();
                 }
+                // If aodSuppressed, the screen simply stays off. The
+                // lights service itself keeps running; only the display
+                // is off. Unlocking clears the suppression.
             } else if (Intent.ACTION_USER_PRESENT.equals(action)) {
+                aodSuppressed = false;
                 // ONLY unlock ends AOD and resumes the overlay.
                 // ACTION_SCREEN_ON must NOT dismiss the AOD: the AOD itself
                 // wakes the screen (wake lock + setTurnScreenOn), so screen-on
@@ -148,12 +169,23 @@ public class EdgeLightingService extends Service {
         if (intent != null && ACTION_AOD_DISMISSED.equals(intent.getAction())) {
             // User tapped the AOD while the screen is on: the normal overlay
             // was hidden on screen-off, so show it again. The lights stay
-            // ON - this never stops the service.
+            // ON - this never stops the service. Suppress the AOD for the
+            // rest of this lock cycle so the next screen timeout does not
+            // wake the screen again.
             aodActive = false;
+            aodSuppressed = true;
             if (overlayView != null) {
                 overlayView.setVisibility(View.VISIBLE);
                 overlayView.startAnimation();
             }
+            return START_STICKY;
+        }
+        if (intent != null && ACTION_AOD_TIMEOUT.equals(intent.getAction())) {
+            // AOD showed for its full 2 minutes and finished itself.
+            // Suppress relaunch so the screen can now really turn off
+            // and stay off until unlock.
+            aodActive = false;
+            aodSuppressed = true;
             return START_STICKY;
         }
         if (intent != null && ACTION_STOP.equals(intent.getAction())) {
@@ -195,7 +227,9 @@ public class EdgeLightingService extends Service {
         currentSpeed = speed;
         currentMode = mode;
         NativeBridgePlugin.setEdgeOverlayActive(this, true);
-        // A fresh start never resumes a stale AOD screen.
+        // A fresh start never resumes a stale AOD screen, and clears any
+        // AOD suppression from the previous lock cycle.
+        aodSuppressed = false;
         disableScreenOffAodMode();
 
         Notification notification = buildForegroundNotification();

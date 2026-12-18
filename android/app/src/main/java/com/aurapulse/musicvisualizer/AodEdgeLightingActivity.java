@@ -7,6 +7,8 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.PowerManager;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
@@ -28,6 +30,26 @@ public class AodEdgeLightingActivity extends Activity {
     // screen-on): in that case the activity must NOT ask the service to
     // resume the overlay, or a Cancel would restart the lights.
     private static boolean suppressResumeOnDismiss = false;
+
+    // The AOD shows for at most 2 minutes, then finishes itself so the
+    // screen can really turn off and stay off (the service suppresses
+    // relaunch until the next unlock). Holding the screen on forever
+    // drained battery and felt like "screen off hi nahi hone deti".
+    private static final long AOD_TIMEOUT_MS = 120000;
+    private final Handler timeoutHandler = new Handler(Looper.getMainLooper());
+    private final Runnable timeoutRunnable = () -> {
+        try {
+            Intent timeout = new Intent(this, EdgeLightingService.class);
+            timeout.setAction(EdgeLightingService.ACTION_AOD_TIMEOUT);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                startForegroundService(timeout);
+            } else {
+                startService(timeout);
+            }
+        } catch (Exception ignored) {}
+        suppressResumeOnDismiss = true;
+        dismissAod();
+    };
 
     private EdgeLightingService.EdgeLightView aodView;
     private PowerManager.WakeLock wakeLock;
@@ -67,22 +89,34 @@ public class AodEdgeLightingActivity extends Activity {
         Window window = getWindow();
         window.setBackgroundDrawableResource(android.R.color.black);
 
-        // Wake the screen ONCE and keep it on while this AOD is showing.
-        // Without this, the activity is created while the screen is off and
-        // the user sees nothing at all. This is a single wake lock held by
-        // this activity (released on dismiss), not a wake loop: nothing
-        // re-acquires it, and the service never re-launches the activity
-        // while it is already active.
+        // Wake the screen ONCE, dimly, while this AOD is showing. Without
+        // this, the activity is created while the screen is off and the
+        // user sees nothing at all. SCREEN_DIM (not BRIGHT) plus a low
+        // window brightness below keeps it looking like a black screen
+        // with only the edge lights glowing, not a fully-on display.
+        // Released on dismiss/timeout; the service never relaunches this
+        // activity in the same lock cycle after it ends.
         try {
             PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
             if (pm != null) {
                 wakeLock = pm.newWakeLock(
-                        PowerManager.SCREEN_BRIGHT_WAKE_LOCK | PowerManager.ACQUIRE_CAUSES_WAKEUP,
+                        PowerManager.SCREEN_DIM_WAKE_LOCK | PowerManager.ACQUIRE_CAUSES_WAKEUP,
                         "AuraPulse:AodWakeLock");
                 wakeLock.setReferenceCounted(false);
                 wakeLock.acquire();
             }
         } catch (Exception ignored) {}
+
+        // Low brightness for the AOD window only (does not change the
+        // user's system brightness). Black pixels stay off on AMOLED;
+        // only the coloured edge is lit, and dimly.
+        try {
+            WindowManager.LayoutParams attrs = window.getAttributes();
+            attrs.screenBrightness = 0.20f;
+            window.setAttributes(attrs);
+        } catch (Exception ignored) {}
+
+        timeoutHandler.postDelayed(timeoutRunnable, AOD_TIMEOUT_MS);
 
         // Modern Android API 27+ setShowWhenLocked + setTurnScreenOn
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
@@ -168,6 +202,7 @@ public class AodEdgeLightingActivity extends Activity {
     }
 
     public void dismissAod() {
+        timeoutHandler.removeCallbacks(timeoutRunnable);
         // If the user tapped the AOD while the screen is on, the normal
         // overlay was hidden on screen-off, so ask the service to show it
         // again. Never do this when the service dismissed the AOD itself
@@ -200,6 +235,7 @@ public class AodEdgeLightingActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        timeoutHandler.removeCallbacks(timeoutRunnable);
         super.onDestroy();
         if (currentInstance == this) {
             currentInstance = null;

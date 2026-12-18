@@ -437,13 +437,16 @@ export default function App() {
     // .mp4 and sometimes as .webm. WebM (VP9/VP8 + Opus) is recorded
     // consistently, then converted to H.264 + AAC MP4 by the native
     // transcoder (on Android) or the server (on web) before saving.
+    // NOTE: no h264 entries. On Android WebView, asking MediaRecorder for
+    // h264+opus produces a FRAGMENTED MP4 (moov duration 0, Opus audio)
+    // even when the mime says webm - Gallery then shows 1 second for a
+    // full-length video, and WhatsApp gets no usable sound. VP9/VP8 WebM
+    // is recorded honestly and transcoded to H.264+AAC natively.
     const preferredMimeTypes = [
       'video/webm;codecs=vp9,opus',
       'video/webm;codecs=vp8,opus',
-      'video/webm;codecs=h264,opus',
       'video/webm;codecs=vp9',
       'video/webm;codecs=vp8',
-      'video/webm;codecs=h264',
       'video/webm'
     ];
 
@@ -1020,7 +1023,7 @@ export default function App() {
 
     const ctx = new (window.AudioContext || (window as any).webkitAudioContext)({ latencyHint: 'interactive' });
     const analyser = ctx.createAnalyser();
-    analyser.smoothingTimeConstant = 0.20; // Matches requested low smoothing constant
+    analyser.smoothingTimeConstant = 0.72; // Smooth waves; 0.20 made them jump frame to frame
     analyser.fftSize = 256;
 
     const globalGain = ctx.createGain();

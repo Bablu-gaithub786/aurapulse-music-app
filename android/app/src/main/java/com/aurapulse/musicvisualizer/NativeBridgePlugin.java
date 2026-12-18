@@ -8,6 +8,8 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
+import android.media.MediaExtractor;
+import android.media.MediaFormat;
 import android.media.MediaScannerConnection;
 import android.net.Uri;
 import android.os.Build;
@@ -320,6 +322,63 @@ public class NativeBridgePlugin extends Plugin {
         out.flush();
     }
 
+    /**
+     * Verify a converted MP4 before it is allowed into the Gallery:
+     * H.264 video track, AAC audio track (never Opus), and a real header
+     * duration. A fragmented MP4 from MediaRecorder has mvhd duration 0,
+     * which is exactly why Gallery showed "1 second" for a 231-second
+     * video - such a file must never be reported as a successful export.
+     */
+    private static boolean verifyConvertedMp4(File file, long targetDurationMs) {
+        MediaExtractor extractor = new MediaExtractor();
+        try {
+            extractor.setDataSource(file.getAbsolutePath());
+            boolean hasVideo = false;
+            boolean hasAudio = false;
+            long maxDurationUs = 0;
+            for (int i = 0; i < extractor.getTrackCount(); i++) {
+                MediaFormat format = extractor.getTrackFormat(i);
+                String mime = format.getString(MediaFormat.KEY_MIME);
+                if (mime == null) continue;
+                if (mime.startsWith("video/")) {
+                    hasVideo = MediaFormat.MIMETYPE_VIDEO_AVC.equals(mime);
+                } else if (mime.startsWith("audio/")) {
+                    hasAudio = MediaFormat.MIMETYPE_AUDIO_AAC.equals(mime);
+                    if (!hasAudio) {
+                        Log.e("NativeBridge", "Converted MP4 audio is " + mime + ", not AAC");
+                        return false;
+                    }
+                }
+                if (format.containsKey(MediaFormat.KEY_DURATION)) {
+                    maxDurationUs = Math.max(maxDurationUs,
+                            format.getLong(MediaFormat.KEY_DURATION));
+                }
+            }
+            if (!hasVideo) {
+                Log.e("NativeBridge", "Converted MP4 has no H.264 video track");
+                return false;
+            }
+            long durationMs = maxDurationUs / 1000;
+            if (durationMs <= 1000) {
+                Log.e("NativeBridge", "Converted MP4 header duration is " + durationMs + "ms");
+                return false;
+            }
+            if (targetDurationMs > 0 && durationMs < targetDurationMs / 2) {
+                Log.e("NativeBridge", "Converted MP4 duration " + durationMs
+                        + "ms is far below expected " + targetDurationMs + "ms");
+                return false;
+            }
+            Log.i("NativeBridge", "Converted MP4 verified: duration=" + durationMs
+                    + "ms hasAudio=" + hasAudio);
+            return true;
+        } catch (Exception e) {
+            Log.e("NativeBridge", "MP4 verification failed: " + e.getMessage());
+            return false;
+        } finally {
+            extractor.release();
+        }
+    }
+
     private static boolean isWebmHeader(File file) {
         try (FileInputStream fis = new FileInputStream(file)) {
             byte[] header = new byte[4];
@@ -393,33 +452,44 @@ public class NativeBridgePlugin extends Plugin {
                     finalFileName = finalFileName + ".mp4";
                 }
 
-                if (isWebm) {
-                    // WebM MUST be transcoded to H.264 + AAC first. Saving raw
-                    // WebM bytes as ".mp4" is what caused silent videos and
-                    // 1-2s durations on WhatsApp / Vivo Gallery / Google Files,
-                    // so that is never done. But if the transcode fails on a
-                    // device (missing codec, etc.), the export must not vanish
-                    // silently: fall back to saving the original WebM with its
-                    // honest ".webm" name, so the user still gets a playable
-                    // video with sound in the Gallery.
+                {
+                    // ALWAYS transcode, whatever container arrived. The old
+                    // code only transcoded when the input looked like WebM,
+                    // so a fragmented MP4 from MediaRecorder (H.264 + Opus,
+                    // mvhd duration 0) was saved to the Gallery untouched -
+                    // Gallery showed 1 second for a 231-second video and
+                    // only a file-converter remux revealed the real length.
+                    // Transcoding produces a normal H.264 + AAC MP4 with a
+                    // correct header duration every time.
                     boolean transcodeOk = false;
                     try {
                         convertedMp4 = UniversalVideoTranscoder.transcodeWebmToMp4(
                                 context, tempInput, finalFileName, finalDurationMs);
                         transcodeOk = convertedMp4 != null && convertedMp4.exists()
-                                && convertedMp4.length() > 0;
+                                && convertedMp4.length() > 0
+                                && verifyConvertedMp4(convertedMp4, finalDurationMs);
                     } catch (Exception transcodeErr) {
-                        Log.e("NativeBridge", "Video transcode failed, falling back to WebM save: "
+                        Log.e("NativeBridge", "Video transcode failed: "
                                 + transcodeErr.getMessage());
                     }
                     if (transcodeOk) {
                         sourceFile = convertedMp4;
                         cleanMime = "video/mp4";
-                    } else {
+                    } else if (isWebm) {
+                        // Transcode failed on this device: save the original
+                        // WebM with its honest ".webm" name so the user still
+                        // gets a playable video with sound in the Gallery.
                         Log.w("NativeBridge", "Saving original WebM as .webm because MP4 transcode failed");
                         finalFileName = finalFileName.substring(0, finalFileName.length() - 4) + ".webm";
                         sourceFile = tempInput;
                         cleanMime = "video/webm";
+                    } else {
+                        // Input was already an MP4 (likely fragmented, broken
+                        // duration) and conversion failed: saving it as-is
+                        // would recreate the 1-second Gallery bug, so fail
+                        // honestly instead of reporting a false success.
+                        call.reject("Video conversion failed on this device. Please try exporting again.");
+                        return;
                     }
                 }
 
